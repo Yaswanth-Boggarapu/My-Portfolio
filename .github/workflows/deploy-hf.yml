@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 jobs:
   deploy:
@@ -11,15 +12,53 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          lfs: true
 
-      - name: Push to HuggingFace Space
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install huggingface_hub
+        run: pip install --upgrade huggingface_hub
+
+      - name: Upload to HuggingFace Space via API
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: |
-          git config --global user.email "yaswanth7868@gmail.com"
-          git config --global user.name "Yaswanth Boggarapu"
-          git remote add hf https://yaswanthb0420:${HF_TOKEN}@huggingface.co/spaces/yaswanthb0420/portfolio
-          git push hf main --force
+          python - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          token = os.environ.get("HF_TOKEN", "").strip()
+          if not token:
+              print("::error::HF_TOKEN secret is missing or empty. Add it in Settings > Secrets and variables > Actions.")
+              sys.exit(1)
+
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=token)
+          me = api.whoami()
+          print(f"Authenticated to Hugging Face as: {me.get('name')}")
+
+          repo_id = "yaswanthb0420/portfolio"
+          files = ["index.html", "README.md", "style.css"]
+          existing = [f for f in files if Path(f).is_file()]
+          missing = [f for f in files if not Path(f).is_file()]
+          if missing:
+              print(f"Skipping missing files: {', '.join(missing)}")
+          if not existing:
+              print("::error::None of index.html, README.md, style.css exist in the repo root.")
+              sys.exit(1)
+
+          for path in existing:
+              print(f"Uploading {path} to {repo_id} ...")
+              api.upload_file(
+                  path_or_fileobj=path,
+                  path_in_repo=path,
+                  repo_id=repo_id,
+                  repo_type="space",
+                  commit_message=f"Deploy {path} from GitHub Actions",
+              )
+          print(f"Uploaded {len(existing)} file(s): {', '.join(existing)}")
+          PY
